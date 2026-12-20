@@ -1,0 +1,222 @@
+---
+title: "OASIS1"
+author: "Ruby Cuevas Priestley"
+output: html_document
+date: "2026-11-15"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Investigation of whether normalised whole brain volume (nWBV) can predict cognitive performance, measured using MMSE scores, and whether this relationship differs by age, sex, dementia status and education.  
+
+```{r}
+library(tidyverse)
+library(performance)
+library(sjPlot)
+library(ordinal)
+
+Oasis1 <- read.csv("Oasis1.csv")
+```
+
+
+
+Data preparation
+
+As relationship between nWBV and MMSE is being investigated, all patients that did not complete the MMSE were removed from the data set.
+Patients with a CDR score of >0.5 are diagnosed with mild to moderate dementia (as max score was 2). Patients with a CDR score of <=0.5 have very mild to no dementia. These distinctions will be used in data visualisation and analysis.
+```{r}
+dat <- Oasis1 %>% filter(!is.na(MMSE), MMSE !="N/A") %>% mutate(MMSE = as.numeric(MMSE))
+
+dat %>% count(ID) %>% filter(n>1)
+
+dat <- dat %>% mutate(CDR=if_else(CDR>0.5, "CDR>0.5", "CDR<=0.5"))
+
+dat<- dat %>% mutate(Educ=as.factor(Educ))
+
+dat <- dat %>% rename("Sex" = "M.F")
+```
+
+Descriptive statistics
+```{r}
+descriptive_stats <- dat %>% summarise(N = n(), 
+                                       MMSE_M = mean(MMSE), 
+                                       MMSE_SD = sd(MMSE), 
+                                       MMSE_percent_30 = mean(MMSE == 30, na.rm = TRUE) * 100, 
+                                       nWBV_M = mean(nWBV), 
+                                       nWBV_SD = sd(nWBV), 
+                                       Age_M = mean(Age), 
+                                       Age_SD = sd(Age), 
+                                       n_F = sum(Sex == "F"), 
+                                       n_M = sum(Sex == "M"), 
+                                       Percent_F = mean(Sex == "F") *100, 
+                                       Percent_M = mean(Sex == "M") *100, 
+                                       "n_CDR>0.5" = sum(CDR == "CDR>0.5"), 
+                                       "n_CDR<=0.5" = sum(CDR == "CDR<=0.5"), 
+                                       "Percent_CDR>0.5" = mean(CDR == "CDR>0.5") *100, 
+                                       "Percent_CDR<=0.5" = mean(CDR == "CDR<=0.5") *100)
+```
+MMSE scores shows a heavy left/negative skew due to a ceiling effect in measuring mental state, this is likely to make analysis less accurate and cause non-normality of residuals and heterogeneity of variances, if treated as continuous data, this would violate assumptions of a linear regression model.
+Therefore an ordinal logistic regression will also be used in analysis.
+
+
+Data visualisation
+```{r}
+dat %>% ggplot(aes(x=nWBV, y=MMSE)) + geom_jitter(alpha=0.6, width=0.001) + geom_smooth(method="lm") + labs(x="Normalised Whole Brain Volume (nWBV)", y="Mini-Mental State Examination (MMSE)") + theme_classic()
+```
+
+Graph shows positive correlation of nWBV with MMSE
+
+```{r}
+
+dat %>% ggplot(aes(x=nWBV, y=MMSE, group=CDR, colour = CDR)) + geom_jitter() + geom_smooth(method="lm") + scale_colour_manual(values = c("CDR<=0.5"="black", "CDR>0.5"="red")) + labs(x="Normalised Whole Brain Volume (nWBV)", y="Mini-Mental State Examination (MMSE)") + theme_classic()
+```
+
+Graph shows positive correlation of nWBV with MMSE for those with very mild to no dementia and those with mild to moderaate dementia. However, correlation is stronger for those with CDR<=0.5.
+MMSE scores for those with CDR>0.5 is lower than those with CDR<=0.5, across nWBV.
+nWBV of those with CDR>0.5 is smaller on average than those with CDR<=0.5, suggesting interaction between nWBV and CDR classification.
+
+```{r}
+
+dat %>% ggplot(aes(x=nWBV, y=MMSE, group=Sex, colour = Sex)) + geom_jitter() + geom_smooth(method="lm") + labs(x="Normalised Whole Brain Volume (nWBV)", y="Mini-Mental State Examination (MMSE)") + theme_classic()
+
+```
+
+Graph shows positive correlation of nWBV with MMSE for males and females.
+Lines overlap so there may be a slight interaction of nWBV and sex.
+
+```{r}
+dat %>% ggplot(aes(x=nWBV, y=MMSE, group=Educ, colour = Educ)) + geom_jitter() + geom_smooth(method="lm") + labs(x="Normalised Whole Brain Volume (nWBV)", y="Mini-Mental State Examination (MMSE)") + theme_classic() + scale_colour_manual(values = c("1"="red", "2"="orange", "3"="green", "4"="blue", "5"="purple"))
+```
+
+Graph shows positive correlation of nWBV with MMSE across level of education.
+The higher the level of education, the higher the MMSE score across nWBV, suggests interaction between nWBV and education level.
+
+```{r}
+dat %>% ggplot(aes(x=Age, y=MMSE)) + geom_jitter(alpha=0.6, width=0.1) + geom_smooth(method = lm)
+dat %>% ggplot(aes(x=Age, y=nWBV)) + geom_jitter(alpha=0.6, width=0.1) + geom_smooth(method = lm)
+
+dat %>% ggplot(aes(x=Age, y=nWBV, colour=MMSE)) + geom_jitter(alpha=0.6, width=0.1) + geom_smooth(method = lm)
+```
+
+Graph shows a weak negative correlation between age and MMSE score.
+Graph shows a strong negative correlation between age and nWBV.
+
+
+Analysis
+
+Transform continuous variables into z scores.
+Deviation coding of sex and dementia status. (CDR>0.5 is -0.5, CDR<=0.5 is 0.5) (F is -0.5, M is 0.5)
+Re-level education so that high school graduate is the reference.
+```{r}
+dat1 <- dat %>% mutate(nWBV_z = as.numeric(scale(nWBV)), Age_z = as.numeric(scale(Age)), CDR_d=if_else(CDR=="CDR>0.5", -0.5, 0.5), Sex_d=if_else(Sex == "F", -0.5, 0.5), Educ = fct_relevel(Educ,"2","1","3","4","5"))
+```
+
+
+Run regression analysis
+
+Ordinal logistic regression with nWBV as a predictor for MMSE score.
+```{r}
+
+mod1 <- clm(factor(MMSE) ~ nWBV_z, data = dat1)
+summary(mod1)
+
+```
+Ordinal regression shows that nWBV is a significant predictor for MMSE score (b=1.0, se=0.13, z=7.67, p<0.001) for every one standard deviation increase in nWBV, participants had 2.72 times higher odds of scoring higher on the MMSE.
+
+Multiple ordinal logistic regression with nWBV as a predictor for MMSE score, accounting for dementia status, age and sex.
+```{r}
+
+mod2 <- clm(factor(MMSE) ~ nWBV_z + Age_z + Sex_d + CDR_d + Educ, data=dat1 )
+summary(mod2)
+
+```
+This model is an ordinal regression with high school graduate as the reference level.
+nWBV is still a significant predictor for MMSE score (b=0.69, se=0.19, z=3.65 p=0.000262).
+CDR classification is a significant predictor for MMSE score (b=2.67, se=0.44, z=6.12, p<0.001), for participants with CDR<=0.5 they had a 14.42 times higher odds of scoring higher on the MMSE, compared to participants with CDR>0.5.
+An education level beyond college was also a significant predictor for MMSE score (b=1.02, se=0.35, z=2.92, p=0.003516), those with this level of education had 2.77 times higher odds of scoring higher on the MMSE compared to high school graduates.
+Age was not a significant predictor (p=0.700691)
+sex was not a significant predictor(p=0.360045)
+Other education levels were not significant predictors.(1, p=0.625235)(3, p=0.732393)(4, p=0.188165).
+
+
+Multiple ordinal logistic regression with interaction terms.
+```{r}
+
+mod3 <- clm(factor(MMSE) ~ nWBV_z * Age_z + 
+             nWBV_z * Sex_d + 
+             nWBV_z * CDR_d + 
+             nWBV_z * Educ, data=dat1)
+summary(mod3)
+
+```
+This model is an ordinal regression, including interaction terms, with high school graduate as the reference level.
+nWBV is a significant predictor for MMSE score (b=0.67, se=0.33, z=2.01, p=0.04497).
+CDR classification is a significant predictor for MMSE score (b=2.96, se=0.64, z=4.64, p<0.001).
+Education level 5 is a significant predictor for MMSE score (b=0.96, se=0.36, z=2.69, p=0.00718).
+Age is not a significant predictor for MMSE score (p=0.85149).
+Sex is not a significant predictor for MMSE score (p=0.30512).
+Other education levels were also not significant predictors for MMSE score (1, p=0.68300)(3, p=0.82842)(4, p=0.25587).
+There is a significant interaction between nWBV and age in predicting MMSE scores (b=-0.30224, se=0.14979, z=-2.018, p=0.04362), for every one standard deviation increase in age the positive correlation between nWBV and MMSE score weakened. The interaction has a multiplicative odds ratio of 0.74.
+No other interaction terms were significant.
+(nWBV_z:Sex_d, b=-0.30, se=0.26, z=-1.12, p=0.26148) 
+(nWBV_z:CDR_d, b=0.49, se=0.55, z=0.89, p=0.37121) 
+(nWBV_z:Educ1, b=-0.06, se=0.50, z=-0.12, p=0.90303) 
+(nWBV_z:Educ3, b=-0.08, se=0.39, z=-0.21, p=0.83512) 
+(nWBV_z:Educ4, b=-0.11, se=0.39, z=-0.28, p=0.777) 
+(nWBV_z:Educ5, b=-0.53, se=0.38, z=-1.39, p=0.16380)
+
+```{r}
+anova(mod1, mod2)
+anova(mod1, mod3)
+anova(mod2, mod3)
+
+tab_model(mod1, mod2, mod3, dv.labels = c("mod1", "mod2", "mod3"))
+
+```
+Model 2 and 3 were significantly better than model 1 (p<0.001)
+Model 2 and 3 did not differ significantly from each other (p=0.2292). Therefore adding interaction terms did not significantly improve the model.
+Model 2 will be used as the final model as it is simpler and has a lower AIC value, so is a better fit for the data.
+
+Check assumptions
+```{r}
+model2 <- check_model(mod2)
+plot(model2)
+
+mod2_q <- clm(factor(MMSE) ~ nWBV_z + Age_z + I(nWBV_z^2) + I(Age_z^2) + Sex_d + CDR_d + Educ, data=dat1 )
+anova(mod2, mod2_q)
+
+nominal_test(mod2)
+
+```
+Non-collinearity between predictors assumption is met (VIF<5).
+independent observations assumption is met.
+Linearity assumption is met (null result)
+Proportional odds assumption cannot be confirmed as p value was not returned.
+
+Conclusion:
+```{r}
+#To conclude normalised whole brain volume is associated mini mental state examination scores and could be used to predict MMSE scores, as well as alongside dementia classification and education level.
+#This study could be improved in various ways;
+#By recording education as a continuous variable (years in education) rather than as a categorical variable.
+#By using a more extensive mental state examination that produces scores that produce a normal distribution.
+#By making the study longitudinal and obtaining MRI scans and calculating nWBV from participants at different ages and stages of disease progression (e.g. CDR<=0.5 and CDR>0.5). Then performing a linear mixed effects model.
+#By using a sample that includes a greater number of patients with more sever dementia (e.g. CDR>0.5).
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
